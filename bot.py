@@ -2,47 +2,117 @@ import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 import os
 import random
+from datetime import datetime
 
-# ---------------- SAFE INIT ----------------
 TOKEN = os.getenv("TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
-if not TOKEN:
-    raise Exception("TOKEN is not set in environment variables")
-
 bot = telebot.TeleBot(TOKEN, parse_mode="Markdown")
 
-# ---------------- MEMORY (temporary) ----------------
+# ---------------- DATABASE (simple RAM) ----------------
+wallet = {}
 orders = {}
 services = {}
+ref_links = {}
+
+# ---------------- PLANS ----------------
+PLANS = {
+    "1": {"name": "1GB / 30 روز", "price": 400000},
+    "2": {"name": "2GB / 30 روز", "price": 780000},
+    "5": {"name": "5GB / 30 روز", "price": 1800000}
+}
 
 # ================= START =================
 @bot.message_handler(commands=['start'])
 def start(message):
 
-    markup = InlineKeyboardMarkup(row_width=1)
+    uid = message.chat.id
+
+    # referral system
+    args = message.text.split()
+    if len(args) > 1:
+        ref = args[1]
+        if ref in wallet:
+            wallet[ref] = wallet.get(ref, 0) + 5000
+
+    wallet.setdefault(uid, 0)
+
+    markup = InlineKeyboardMarkup(row_width=2)
     markup.add(
-        InlineKeyboardButton("🛒 ورود به فروشگاه", callback_data="shop"),
-        InlineKeyboardButton("📦 سرویس‌های من", callback_data="my")
+        InlineKeyboardButton("🛒 فروشگاه", callback_data="shop"),
+        InlineKeyboardButton("💰 کیف پول", callback_data="wallet")
+    )
+    markup.add(
+        InlineKeyboardButton("👥 دعوت دوستان", callback_data="invite"),
+        InlineKeyboardButton("📦 سرویس‌ها", callback_data="my")
+    )
+    markup.add(
+        InlineKeyboardButton("🆘 پشتیبانی", url="https://t.me/ViraNet0")
     )
 
     text = f"""
-✨ *به پنل حرفه‌ای سرویس‌های دیجیتال خوش آمدید* ✨
+✨ *به پنل حرفه‌ای ویرا نت خوش آمدید* ✨
 
 سلام {message.from_user.first_name} 👋
 
-این سیستم برای ارائه سرویس‌های سریع، پایدار و کاملاً اتوماتیک طراحی شده ⚡
-
 ──────────────────
-✔ تحویل فوری پس از تایید
-✔ مدیریت کامل سرویس‌ها
-✔ پشتیبانی هوشمند
+💎 مدیریت کامل سرویس‌ها
+⚡ خرید آنی
+🔐 پرداخت امن
+💰 کیف پول داخلی
 
-از منوی زیر انتخاب کنید 👇
+از منو انتخاب کنید 👇
 """
 
-    bot.send_message(message.chat.id, text, reply_markup=markup)
+    bot.send_message(uid, text, reply_markup=markup)
 
+# ================= WALLET =================
+@bot.callback_query_handler(func=lambda c: c.data == "wallet")
+def wallet_menu(call):
+
+    uid = call.message.chat.id
+    bal = wallet.get(uid, 0)
+
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        InlineKeyboardButton("➕ افزایش موجودی", callback_data="add_wallet"),
+        InlineKeyboardButton("↩️ بازگشت", callback_data="back")
+    )
+
+    bot.edit_message_text(
+        f"""
+💰 *کیف پول شما*
+
+──────────────────
+موجودی: `{bal:,}` تومان
+
+برای شارژ حساب یکی از گزینه‌ها را انتخاب کنید 👇
+""",
+        uid,
+        call.message.message_id,
+        reply_markup=markup
+    )
+
+# ================= ADD WALLET =================
+@bot.callback_query_handler(func=lambda c: c.data == "add_wallet")
+def add_wallet(call):
+
+    uid = call.message.chat.id
+
+    orders[uid] = {"type": "wallet"}
+
+    bot.send_message(uid,
+        """
+💳 *افزایش موجودی*
+
+──────────────────
+مبلغ مورد نظر را به تومان وارد کنید:
+
+مثال: 400000
+
+پس از پرداخت، رسید ارسال شود 📥
+"""
+    )
 
 # ================= SHOP =================
 @bot.callback_query_handler(func=lambda c: c.data == "shop")
@@ -50,178 +120,218 @@ def shop(call):
 
     markup = InlineKeyboardMarkup(row_width=1)
     markup.add(
-        InlineKeyboardButton("⚡ پلن اقتصادی - 10GB", callback_data="plan_10"),
-        InlineKeyboardButton("🚀 پلن حرفه‌ای - 50GB", callback_data="plan_50"),
-        InlineKeyboardButton("🔥 پلن ویژه - 100GB", callback_data="plan_100"),
+        InlineKeyboardButton("⚡ 1GB - 400,000", callback_data="plan_1"),
+        InlineKeyboardButton("🚀 2GB - 780,000", callback_data="plan_2"),
+        InlineKeyboardButton("🔥 5GB - 1,800,000", callback_data="plan_5"),
+        InlineKeyboardButton("❌ 10GB - ناموجود", callback_data="none"),
         InlineKeyboardButton("↩️ بازگشت", callback_data="back")
     )
 
-    text = """
-🛒 *انتخاب پلن سرویس*
-
-تمام سرویس‌ها بلافاصله پس از تایید پرداخت فعال می‌شوند.
-
-لطفاً یکی از پلن‌ها را انتخاب کنید 👇
-"""
-
-    bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
-
+    bot.edit_message_text("🛒 انتخاب سرویس:", call.message.chat.id, call.message.message_id, reply_markup=markup)
 
 # ================= PLAN =================
 @bot.callback_query_handler(func=lambda c: c.data.startswith("plan_"))
 def plan(call):
 
-    plan = call.data
+    uid = call.message.chat.id
+    plan = call.data.split("_")[1]
+
+    orders[uid] = {
+        "plan": plan
+    }
 
     markup = InlineKeyboardMarkup(row_width=1)
     markup.add(
-        InlineKeyboardButton("🎲 نام خودکار", callback_data=f"auto_{plan}"),
-        InlineKeyboardButton("✍️ نام دلخواه", callback_data=f"custom_{plan}"),
-        InlineKeyboardButton("↩️ بازگشت", callback_data="shop")
+        InlineKeyboardButton("🎲 اسم رندوم", callback_data="auto_name"),
+        InlineKeyboardButton("✍️ اسم دلخواه", callback_data="custom_name")
     )
 
-    text = """
-🏷 *مرحله بعد: انتخاب نام سرویس*
+    bot.edit_message_text("🏷 انتخاب نام سرویس:", uid, call.message.message_id, reply_markup=markup)
 
-نام سرویس برای مدیریت شما استفاده می‌شود.
-
-✔ حالت خودکار: نام حرفه‌ای تولید می‌شود
-✔ حالت دلخواه: شما تعیین می‌کنید
-"""
-
-    bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
-
-
-# ================= AUTO NAME =================
-@bot.callback_query_handler(func=lambda c: c.data.startswith("auto_"))
+# ================= NAME =================
+@bot.callback_query_handler(func=lambda c: c.data == "auto_name")
 def auto_name(call):
 
-    user_id = call.message.chat.id
+    uid = call.message.chat.id
     name = f"srv-{random.randint(1000,9999)}"
 
-    orders[user_id] = {"name": name}
+    orders[uid]["name"] = name
 
-    send_payment(user_id, name)
+    ask_quantity(uid)
 
-
-# ================= CUSTOM NAME STEP =================
-@bot.callback_query_handler(func=lambda c: c.data.startswith("custom_"))
+@bot.callback_query_handler(func=lambda c: c.data == "custom_name")
 def custom_name(call):
 
-    user_id = call.message.chat.id
-    orders[user_id] = {"waiting_name": True}
+    uid = call.message.chat.id
+    orders[uid]["custom"] = True
 
-    bot.send_message(user_id, "✍️ لطفاً نام دلخواه سرویس را ارسال کنید:")
+    bot.send_message(uid, "✍️ نام دلخواه را وارد کنید:")
 
+@bot.message_handler(func=lambda m: m.chat.id in orders and orders[m.chat.id].get("custom"))
+def set_name(message):
 
-@bot.message_handler(func=lambda m: m.chat.id in orders and orders[m.chat.id].get("waiting_name"))
-def get_custom_name(message):
+    uid = message.chat.id
+    orders[uid]["name"] = message.text
+    orders[uid]["custom"] = False
 
-    user_id = message.chat.id
-    name = message.text.strip()
+    ask_quantity(uid)
 
-    orders[user_id]["name"] = name
-    orders[user_id]["waiting_name"] = False
+# ================= QUANTITY =================
+def ask_quantity(uid):
 
-    send_payment(user_id, name)
+    bot.send_message(uid,
+        """
+🔢 تعداد سرویس را وارد کنید:
 
+مثال: 1 یا 2 یا 3
 
-# ================= PAYMENT MESSAGE =================
-def send_payment(user_id, name):
-
-    text = f"""
-💳 *اطلاعات پرداخت*
-
-──────────────────
-🏷 سرویس: `{name}`
-💰 مبلغ: (طبق پلن انتخابی)
-
-🏦 کارت:
-`حسین حسینی`
-
-──────────────────
-📌 پس از پرداخت، تصویر رسید را ارسال کنید.
-
-⏳ بررسی رسید سریع انجام می‌شود.
+💡 قیمت نهایی بعد از انتخاب تعداد محاسبه می‌شود
 """
+    )
 
-    bot.send_message(user_id, text)
+@bot.message_handler(func=lambda m: m.chat.id in orders and "name" in orders[m.chat.id] and "count" not in orders[m.chat.id])
+def set_count(message):
 
+    uid = message.chat.id
 
-# ================= RECEIPT =================
+    try:
+        count = int(message.text)
+    except:
+        bot.send_message(uid, "❌ فقط عدد وارد کنید")
+        return
+
+    order = orders[uid]
+    plan = PLANS[order["plan"]]
+
+    total = plan["price"] * count
+    order["count"] = count
+    order["total"] = total
+
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        InlineKeyboardButton("💳 پرداخت کارت", callback_data="card"),
+        InlineKeyboardButton("💰 پرداخت با کیف پول", callback_data="wallet_pay")
+    )
+
+    bot.send_message(uid,
+f"""
+💳 *مرحله پرداخت*
+
+──────────────────
+🏷 سرویس: {order['name']}
+🔢 تعداد: {count}
+💰 مبلغ کل: {total:,} تومان
+
+──────────────────
+روش پرداخت را انتخاب کنید 👇
+""",
+reply_markup=markup)
+
+# ================= WALLET PAY =================
+@bot.callback_query_handler(func=lambda c: c.data == "wallet_pay")
+def wallet_pay(call):
+
+    uid = call.message.chat.id
+    order = orders[uid]
+
+    if wallet.get(uid, 0) < order["total"]:
+        bot.send_message(uid, "❌ موجودی کافی نیست")
+        return
+
+    wallet[uid] -= order["total"]
+
+    send_to_admin(uid, "wallet")
+
+# ================= CARD =================
+@bot.callback_query_handler(func=lambda c: c.data == "card")
+def card(call):
+
+    uid = call.message.chat.id
+    send_to_admin(uid, "card")
+
+# ================= ADMIN RECEIPT =================
+def send_to_admin(uid, mode):
+
+    order = orders[uid]
+
+    bot.send_message(ADMIN_ID,
+f"""
+🧾 سفارش جدید
+
+👤 کاربر: {uid}
+🏷 سرویس: {order['name']}
+🔢 تعداد: {order['count']}
+💰 مبلغ: {order['total']:,}
+💳 روش: {mode}
+
+⏰ {datetime.now()}
+""")
+
+# ================= RECEIPT PHOTO =================
 @bot.message_handler(content_types=['photo'])
 def receipt(message):
 
-    user_id = message.chat.id
-
-    bot.send_message(user_id,
-        "⏳ رسید دریافت شد...\n\nدر حال بررسی توسط ادمین هستیم ✔"
-    )
+    uid = message.chat.id
 
     markup = InlineKeyboardMarkup()
     markup.add(
-        InlineKeyboardButton("✅ تایید", callback_data=f"ok_{user_id}"),
-        InlineKeyboardButton("❌ رد", callback_data=f"no_{user_id}")
+        InlineKeyboardButton("✅ تایید", callback_data=f"ok_{uid}")
     )
 
-    bot.forward_message(ADMIN_ID, user_id, message.message_id)
-    bot.send_message(ADMIN_ID, "🧾 رسید جدید", reply_markup=markup)
+    bot.forward_message(ADMIN_ID, uid, message.message_id)
+    bot.send_message(ADMIN_ID, "📥 رسید جدید", reply_markup=markup)
 
+    bot.send_message(uid, "⏳ رسید دریافت شد...")
 
 # ================= APPROVE =================
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ok_"))
 def approve(call):
 
     uid = int(call.data.split("_")[1])
+    order = orders[uid]
 
-    name = orders.get(uid, {}).get("name", "unknown")
-    config = f"CONFIG-{random.randint(10000,99999)}"
+    count = order["count"]
+    plan = PLANS[order["plan"]]
 
-    services.setdefault(uid, []).append({
-        "name": name,
-        "config": config
-    })
+    bot.send_message(uid, "🎉 تایید شد، در حال ساخت سرویس...")
+
+    for i in range(count):
+
+        config = f"CFG-{random.randint(10000,99999)}"
+
+        bot.send_message(uid,
+f"""
+✨ *سرویس شما آماده شد*
+
+🏷 {order['name']}
+⚙ {config}
+
+📦 {plan['name']}
+""")
+
+# ================= INVITE =================
+@bot.callback_query_handler(func=lambda c: c.data == "invite")
+def invite(call):
+
+    uid = call.message.chat.id
+
+    ref_links[uid] = f"https://t.me/YourBot?start={uid}"
 
     bot.send_message(uid,
 f"""
-🎉 *پرداخت تایید شد*
+👥 *سیستم دعوت دوستان*
 
-──────────────────
-🏷 سرویس: {name}
+لینک اختصاصی شما:
 
-⚙ کانفیگ:
-`{config}`
+{ref_links[uid]}
 
-──────────────────
-🚀 سرویس شما فعال شد و آماده استفاده است.
-"""
-    )
+💰 هر دعوت موفق = 5000 تومان هدیه
+""")
 
-
-# ================= MY SERVICES =================
-@bot.callback_query_handler(func=lambda c: c.data == "my")
-def my(call):
-
-    uid = call.message.chat.id
-    user_services = services.get(uid, [])
-
-    if not user_services:
-        bot.send_message(uid, "📭 هنوز سرویسی ندارید.")
-        return
-
-    text = "📦 *سرویس‌های شما:*\n\n"
-    for s in user_services:
-        text += f"🔹 {s['name']}\n"
-
-    bot.send_message(uid, text)
-
-
-# ================= BACK (simple reload) =================
+# ================= BACK =================
 @bot.callback_query_handler(func=lambda c: c.data == "back")
 def back(call):
     start(call.message)
 
-
 # ================= RUN =================
-print("Bot is running...")
-bot.infinity_polling(timeout=10, long_polling_timeout=5)
+bot.infinity_polling()
