@@ -3,12 +3,13 @@ from telebot import types
 import sqlite3
 import os
 
-# ---------- CONFIG ----------
-TOKEN = os.getenv("TOKEN")
-ADMIN_ID = 8030883585
+# ---------- TOKEN FIX ----------
+TOKEN = os.getenv("TOKEN") or "PUT_YOUR_TOKEN_HERE"
 
 if not TOKEN:
     raise Exception("TOKEN is missing!")
+
+ADMIN_ID = 8030883585
 
 bot = telebot.TeleBot(TOKEN)
 
@@ -87,9 +88,9 @@ def plan(message):
         return
 
     try:
-        price = int(message.text.split("-")[1].strip())
+        price = int(message.text.split("-")[1])
     except:
-        bot.send_message(message.chat.id, "❌ خطا در انتخاب پلن")
+        bot.send_message(message.chat.id, "❌ خطا در خواندن قیمت")
         return
 
     cursor.execute("INSERT INTO payments (user_id,type,plan,price,status) VALUES (?,?,?,?,?)",
@@ -110,11 +111,11 @@ def wallet_amount(message):
         bot.send_message(message.chat.id, "برگشتی", reply_markup=main_menu())
         return
 
-    if not message.text.isdigit():
+    try:
+        price = int(message.text)
+    except:
         bot.send_message(message.chat.id, "❌ فقط عدد بفرست")
         return
-
-    price = int(message.text)
 
     cursor.execute("INSERT INTO payments (user_id,type,price,status) VALUES (?,?,?,?)",
                    (message.from_user.id, "wallet", price, "pending"))
@@ -136,40 +137,15 @@ def send_payment(chat_id, price, pid):
 ⚠️ رسید یادت نره
 """, parse_mode="Markdown")
 
-# ---------- PHOTO HANDLER ----------
+# ---------- RECEIPT ----------
 @bot.message_handler(content_types=['photo'])
-def handle_photos(message):
-
+def receipt(message):
     if message.chat.id == ADMIN_ID:
-        if not pending_qr:
-            return
-
-        pid = list(pending_qr.keys())[0]
-
-        cursor.execute("SELECT user_id,type,plan,price FROM payments WHERE id=?", (pid,))
-        res = cursor.fetchone()
-        if not res:
-            return
-
-        uid, ptype, plan, price = res
-
-        if ptype == "wallet":
-            cursor.execute("UPDATE users SET wallet=wallet+? WHERE user_id=?", (price, uid))
-            bot.send_message(uid, "💰 کیف پول شارژ شد")
-        else:
-            cursor.execute("INSERT INTO servers (user_id,name) VALUES (?,?)", (uid, plan))
-            bot.send_photo(uid, message.photo[-1].file_id, caption="🎉 سرویس فعال شد")
-
-        cursor.execute("UPDATE payments SET status='done' WHERE id=?", (pid,))
-        conn.commit()
-
-        del pending_qr[pid]
         return
 
     cursor.execute("SELECT id FROM payments WHERE user_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
                    (message.from_user.id,))
     res = cursor.fetchone()
-
     if not res:
         return
 
@@ -202,13 +178,36 @@ def call_handler(call):
 
         cursor.execute("UPDATE payments SET status='rejected' WHERE id=?", (pid,))
         cursor.execute("SELECT user_id FROM payments WHERE id=?", (pid,))
-        res = cursor.fetchone()
+        uid = cursor.fetchone()[0]
 
-        if res:
-            uid = res[0]
-            bot.send_message(uid, "❌ رسید رد شد\n📞 @ViraNet0")
-
+        bot.send_message(uid, "❌ رسید رد شد\n📞 @ViraNet0")
         conn.commit()
+
+# ---------- QR ----------
+@bot.message_handler(content_types=['photo'])
+def qr(message):
+    if message.chat.id != ADMIN_ID:
+        return
+
+    if not pending_qr:
+        return
+
+    pid = list(pending_qr.keys())[0]
+
+    cursor.execute("SELECT user_id,type,plan,price FROM payments WHERE id=?", (pid,))
+    uid, ptype, plan, price = cursor.fetchone()
+
+    if ptype == "wallet":
+        cursor.execute("UPDATE users SET wallet=wallet+? WHERE user_id=?", (price, uid))
+        bot.send_message(uid, "💰 کیف پول شارژ شد")
+    else:
+        cursor.execute("INSERT INTO servers (user_id,name) VALUES (?,?)", (uid, plan))
+        bot.send_photo(uid, message.photo[-1].file_id, caption="🎉 سرویس فعال شد")
+
+    cursor.execute("UPDATE payments SET status='done' WHERE id=?", (pid,))
+    conn.commit()
+
+    del pending_qr[pid]
 
 # ---------- SERVICES ----------
 @bot.message_handler(func=lambda m: m.text == "📦 سرویس های من")
@@ -227,8 +226,7 @@ def my_services(message):
 @bot.message_handler(func=lambda m: m.text == "👤 حساب کاربری")
 def profile(message):
     cursor.execute("SELECT wallet FROM users WHERE user_id=?", (message.from_user.id,))
-    res = cursor.fetchone()
-    wallet = res[0] if res else 0
+    wallet = cursor.fetchone()[0]
 
     cursor.execute("SELECT COUNT(*) FROM servers WHERE user_id=?", (message.from_user.id,))
     count = cursor.fetchone()[0]
@@ -244,7 +242,7 @@ def profile(message):
 # ---------- INVITE ----------
 @bot.message_handler(func=lambda m: m.text == "👥 دعوت دوستان")
 def invite(message):
-    link = f"https://t.me/ViraNetbot?start={message.from_user.id}"
+    link = f"https://t.me/YourBot?start={message.from_user.id}"
     bot.send_message(message.chat.id, f"لینک دعوت:\n{link}\n🎁 هر نفر 5000 تومان")
 
 # ---------- SUPPORT ----------
