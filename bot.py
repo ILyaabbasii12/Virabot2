@@ -1,295 +1,227 @@
 import telebot
-from telebot import types
-import sqlite3
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 import os
+import random
 
-# ---------- TOKEN FIX ----------
+# ---------------- SAFE INIT ----------------
 TOKEN = os.getenv("TOKEN")
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
 if not TOKEN:
-    raise Exception("TOKEN is missing!")
+    raise Exception("TOKEN is not set in environment variables")
 
-ADMIN_ID = 8030883585
+bot = telebot.TeleBot(TOKEN, parse_mode="Markdown")
 
-bot = telebot.TeleBot(TOKEN)
+# ---------------- MEMORY (temporary) ----------------
+orders = {}
+services = {}
 
-# ---------- DB ----------
-conn = sqlite3.connect("bot.db", check_same_thread=False)
-cursor = conn.cursor()
-
-cursor.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, wallet INTEGER DEFAULT 0)")
-cursor.execute("CREATE TABLE IF NOT EXISTS servers (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT)")
-cursor.execute("""CREATE TABLE IF NOT EXISTS payments (
-id INTEGER PRIMARY KEY AUTOINCREMENT,
-user_id INTEGER,
-type TEXT,
-plan TEXT,
-price INTEGER,
-status TEXT)""")
-
-conn.commit()
-
-pending_qr = {}
-
-# ---------- MENUS ----------
-def main_menu():
-    m = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    m.add("🛒 خرید سرویس جدید", "📦 سرویس های من")
-    m.add("💰 شارژ کیف پول", "👤 حساب کاربری")
-    m.add("👥 دعوت دوستان", "📞 پشتیبانی")
-    return m
-
-def admin_menu():
-    m = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    m.add("📊 آمار", "💳 پرداخت‌ها")
-    m.add("📨 پیام همگانی", "🔙 خروج")
-    return m
-
-def back():
-    m = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    m.add("🔙 بازگشت")
-    return m
-
-# ---------- START ----------
+# ================= START =================
 @bot.message_handler(commands=['start'])
 def start(message):
-    uid = message.from_user.id
 
-    cursor.execute("SELECT * FROM users WHERE user_id=?", (uid,))
-    if not cursor.fetchone():
-        cursor.execute("INSERT INTO users (user_id) VALUES (?)", (uid,))
-
-        args = message.text.split()
-        if len(args) > 1:
-            try:
-                ref = int(args[1])
-                if ref != uid:
-                    cursor.execute("UPDATE users SET wallet=wallet+5000 WHERE user_id=?", (ref,))
-                    bot.send_message(ref, "🎉 کاربر جدید از لینک شما\n💰 +5000 تومان")
-            except:
-                pass
-
-    conn.commit()
-    bot.send_message(message.chat.id, "✨ خوش اومدی به ویرا نت", reply_markup=main_menu())
-
-# ---------- BUY ----------
-@bot.message_handler(func=lambda m: m.text == "🛒 خرید سرویس جدید")
-def buy(message):
-    m = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    m.add("1 گیگ - 400", "2 گیگ - 780")
-    m.add("5 گیگ - 1800", "10 گیگ - ناموجود")
-    m.add("🔙 بازگشت")
-    bot.send_message(message.chat.id, "پلن انتخاب کن:", reply_markup=m)
-
-@bot.message_handler(func=lambda m: m.text and "گیگ" in m.text)
-def plan(message):
-    if "ناموجود" in message.text:
-        bot.send_message(message.chat.id, "❌ موجود نیست")
-        return
-
-    try:
-        price = int(message.text.split("-")[1])
-    except:
-        bot.send_message(message.chat.id, "❌ خطا در خواندن قیمت")
-        return
-
-    cursor.execute("INSERT INTO payments (user_id,type,plan,price,status) VALUES (?,?,?,?,?)",
-                   (message.from_user.id, "buy", message.text, price, "pending"))
-    conn.commit()
-
-    pid = cursor.lastrowid
-    send_payment(message.chat.id, price, pid)
-
-# ---------- WALLET ----------
-@bot.message_handler(func=lambda m: m.text == "💰 شارژ کیف پول")
-def wallet(message):
-    msg = bot.send_message(message.chat.id, "مبلغ رو بفرست:", reply_markup=back())
-    bot.register_next_step_handler(msg, wallet_amount)
-
-def wallet_amount(message):
-    if message.text == "🔙 بازگشت":
-        bot.send_message(message.chat.id, "برگشتی", reply_markup=main_menu())
-        return
-
-    try:
-        price = int(message.text)
-    except:
-        bot.send_message(message.chat.id, "❌ فقط عدد بفرست")
-        return
-
-    cursor.execute("INSERT INTO payments (user_id,type,price,status) VALUES (?,?,?,?)",
-                   (message.from_user.id, "wallet", price, "pending"))
-    conn.commit()
-
-    pid = cursor.lastrowid
-    send_payment(message.chat.id, price, pid)
-
-# ---------- PAYMENT ----------
-def send_payment(chat_id, price, pid):
-    bot.send_message(chat_id, f"""
-💳 اطلاعات پرداخت
-
-`123456789012323`
-
-💰 مبلغ: {price} تومان
-🧾 کد: #{pid}
-
-⚠️ رسید یادت نره
-""", parse_mode="Markdown")
-
-# ---------- RECEIPT ----------
-@bot.message_handler(content_types=['photo'])
-def receipt(message):
-    if message.chat.id == ADMIN_ID:
-        return
-
-    cursor.execute("SELECT id FROM payments WHERE user_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
-                   (message.from_user.id,))
-    res = cursor.fetchone()
-    if not res:
-        return
-
-    pid = res[0]
-
-    markup = types.InlineKeyboardMarkup()
+    markup = InlineKeyboardMarkup(row_width=1)
     markup.add(
-        types.InlineKeyboardButton("✅ تایید", callback_data=f"ok_{pid}"),
-        types.InlineKeyboardButton("❌ رد", callback_data=f"no_{pid}")
+        InlineKeyboardButton("🛒 ورود به فروشگاه", callback_data="shop"),
+        InlineKeyboardButton("📦 سرویس‌های من", callback_data="my")
     )
 
-    bot.send_photo(ADMIN_ID, message.photo[-1].file_id,
-                   caption=f"پرداخت #{pid}",
-                   reply_markup=markup)
+    text = f"""
+✨ *به پنل حرفه‌ای سرویس‌های دیجیتال خوش آمدید* ✨
 
-    bot.send_message(message.chat.id, "✅ رسید ثبت شد")
+سلام {message.from_user.first_name} 👋
 
-# ---------- CALLBACK ----------
-@bot.callback_query_handler(func=lambda call: True)
-def call_handler(call):
-    data = call.data
+این سیستم برای ارائه سرویس‌های سریع، پایدار و کاملاً اتوماتیک طراحی شده ⚡
 
-    if data.startswith("ok_"):
-        pid = int(data.split("_")[1])
-        pending_qr[pid] = True
-        bot.send_message(ADMIN_ID, f"QR برای #{pid} بفرست")
+──────────────────
+✔ تحویل فوری پس از تایید
+✔ مدیریت کامل سرویس‌ها
+✔ پشتیبانی هوشمند
 
-    elif data.startswith("no_"):
-        pid = int(data.split("_")[1])
+از منوی زیر انتخاب کنید 👇
+"""
 
-        cursor.execute("UPDATE payments SET status='rejected' WHERE id=?", (pid,))
-        cursor.execute("SELECT user_id FROM payments WHERE id=?", (pid,))
-        uid = cursor.fetchone()[0]
+    bot.send_message(message.chat.id, text, reply_markup=markup)
 
-        bot.send_message(uid, "❌ رسید رد شد\n📞 @ViraNet0")
-        conn.commit()
 
-# ---------- QR ----------
+# ================= SHOP =================
+@bot.callback_query_handler(func=lambda c: c.data == "shop")
+def shop(call):
+
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        InlineKeyboardButton("⚡ پلن اقتصادی - 10GB", callback_data="plan_10"),
+        InlineKeyboardButton("🚀 پلن حرفه‌ای - 50GB", callback_data="plan_50"),
+        InlineKeyboardButton("🔥 پلن ویژه - 100GB", callback_data="plan_100"),
+        InlineKeyboardButton("↩️ بازگشت", callback_data="back")
+    )
+
+    text = """
+🛒 *انتخاب پلن سرویس*
+
+تمام سرویس‌ها بلافاصله پس از تایید پرداخت فعال می‌شوند.
+
+لطفاً یکی از پلن‌ها را انتخاب کنید 👇
+"""
+
+    bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
+
+
+# ================= PLAN =================
+@bot.callback_query_handler(func=lambda c: c.data.startswith("plan_"))
+def plan(call):
+
+    plan = call.data
+
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        InlineKeyboardButton("🎲 نام خودکار", callback_data=f"auto_{plan}"),
+        InlineKeyboardButton("✍️ نام دلخواه", callback_data=f"custom_{plan}"),
+        InlineKeyboardButton("↩️ بازگشت", callback_data="shop")
+    )
+
+    text = """
+🏷 *مرحله بعد: انتخاب نام سرویس*
+
+نام سرویس برای مدیریت شما استفاده می‌شود.
+
+✔ حالت خودکار: نام حرفه‌ای تولید می‌شود
+✔ حالت دلخواه: شما تعیین می‌کنید
+"""
+
+    bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
+
+
+# ================= AUTO NAME =================
+@bot.callback_query_handler(func=lambda c: c.data.startswith("auto_"))
+def auto_name(call):
+
+    user_id = call.message.chat.id
+    name = f"srv-{random.randint(1000,9999)}"
+
+    orders[user_id] = {"name": name}
+
+    send_payment(user_id, name)
+
+
+# ================= CUSTOM NAME STEP =================
+@bot.callback_query_handler(func=lambda c: c.data.startswith("custom_"))
+def custom_name(call):
+
+    user_id = call.message.chat.id
+    orders[user_id] = {"waiting_name": True}
+
+    bot.send_message(user_id, "✍️ لطفاً نام دلخواه سرویس را ارسال کنید:")
+
+
+@bot.message_handler(func=lambda m: m.chat.id in orders and orders[m.chat.id].get("waiting_name"))
+def get_custom_name(message):
+
+    user_id = message.chat.id
+    name = message.text.strip()
+
+    orders[user_id]["name"] = name
+    orders[user_id]["waiting_name"] = False
+
+    send_payment(user_id, name)
+
+
+# ================= PAYMENT MESSAGE =================
+def send_payment(user_id, name):
+
+    text = f"""
+💳 *اطلاعات پرداخت*
+
+──────────────────
+🏷 سرویس: `{name}`
+💰 مبلغ: (طبق پلن انتخابی)
+
+🏦 کارت:
+`حسین حسینی`
+
+──────────────────
+📌 پس از پرداخت، تصویر رسید را ارسال کنید.
+
+⏳ بررسی رسید سریع انجام می‌شود.
+"""
+
+    bot.send_message(user_id, text)
+
+
+# ================= RECEIPT =================
 @bot.message_handler(content_types=['photo'])
-def qr(message):
-    if message.chat.id != ADMIN_ID:
+def receipt(message):
+
+    user_id = message.chat.id
+
+    bot.send_message(user_id,
+        "⏳ رسید دریافت شد...\n\nدر حال بررسی توسط ادمین هستیم ✔"
+    )
+
+    markup = InlineKeyboardMarkup()
+    markup.add(
+        InlineKeyboardButton("✅ تایید", callback_data=f"ok_{user_id}"),
+        InlineKeyboardButton("❌ رد", callback_data=f"no_{user_id}")
+    )
+
+    bot.forward_message(ADMIN_ID, user_id, message.message_id)
+    bot.send_message(ADMIN_ID, "🧾 رسید جدید", reply_markup=markup)
+
+
+# ================= APPROVE =================
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ok_"))
+def approve(call):
+
+    uid = int(call.data.split("_")[1])
+
+    name = orders.get(uid, {}).get("name", "unknown")
+    config = f"CONFIG-{random.randint(10000,99999)}"
+
+    services.setdefault(uid, []).append({
+        "name": name,
+        "config": config
+    })
+
+    bot.send_message(uid,
+f"""
+🎉 *پرداخت تایید شد*
+
+──────────────────
+🏷 سرویس: {name}
+
+⚙ کانفیگ:
+`{config}`
+
+──────────────────
+🚀 سرویس شما فعال شد و آماده استفاده است.
+"""
+    )
+
+
+# ================= MY SERVICES =================
+@bot.callback_query_handler(func=lambda c: c.data == "my")
+def my(call):
+
+    uid = call.message.chat.id
+    user_services = services.get(uid, [])
+
+    if not user_services:
+        bot.send_message(uid, "📭 هنوز سرویسی ندارید.")
         return
 
-    if not pending_qr:
-        return
+    text = "📦 *سرویس‌های شما:*\n\n"
+    for s in user_services:
+        text += f"🔹 {s['name']}\n"
 
-    pid = list(pending_qr.keys())[0]
+    bot.send_message(uid, text)
 
-    cursor.execute("SELECT user_id,type,plan,price FROM payments WHERE id=?", (pid,))
-    uid, ptype, plan, price = cursor.fetchone()
 
-    if ptype == "wallet":
-        cursor.execute("UPDATE users SET wallet=wallet+? WHERE user_id=?", (price, uid))
-        bot.send_message(uid, "💰 کیف پول شارژ شد")
-    else:
-        cursor.execute("INSERT INTO servers (user_id,name) VALUES (?,?)", (uid, plan))
-        bot.send_photo(uid, message.photo[-1].file_id, caption="🎉 سرویس فعال شد")
+# ================= BACK (simple reload) =================
+@bot.callback_query_handler(func=lambda c: c.data == "back")
+def back(call):
+    start(call.message)
 
-    cursor.execute("UPDATE payments SET status='done' WHERE id=?", (pid,))
-    conn.commit()
 
-    del pending_qr[pid]
-
-# ---------- SERVICES ----------
-@bot.message_handler(func=lambda m: m.text == "📦 سرویس های من")
-def my_services(message):
-    cursor.execute("SELECT name FROM servers WHERE user_id=?", (message.from_user.id,))
-    data = cursor.fetchall()
-
-    if not data:
-        bot.send_message(message.chat.id, "❌ سرویسی نداری")
-        return
-
-    for s in data:
-        bot.send_message(message.chat.id, s[0])
-
-# ---------- PROFILE ----------
-@bot.message_handler(func=lambda m: m.text == "👤 حساب کاربری")
-def profile(message):
-    cursor.execute("SELECT wallet FROM users WHERE user_id=?", (message.from_user.id,))
-    wallet = cursor.fetchone()[0]
-
-    cursor.execute("SELECT COUNT(*) FROM servers WHERE user_id=?", (message.from_user.id,))
-    count = cursor.fetchone()[0]
-
-    bot.send_message(message.chat.id, f"""
-👤 حساب کاربری
-
-🆔 {message.from_user.id}
-💰 {wallet} تومان
-📦 {count} سرویس
-""")
-
-# ---------- INVITE ----------
-@bot.message_handler(func=lambda m: m.text == "👥 دعوت دوستان")
-def invite(message):
-    link = f"https://t.me/YourBot?start={message.from_user.id}"
-    bot.send_message(message.chat.id, f"لینک دعوت:\n{link}\n🎁 هر نفر 5000 تومان")
-
-# ---------- SUPPORT ----------
-@bot.message_handler(func=lambda m: m.text == "📞 پشتیبانی")
-def support(message):
-    bot.send_message(message.chat.id, "📞 @ViraNet0")
-
-# ---------- ADMIN ----------
-@bot.message_handler(commands=['admin'])
-def admin(message):
-    if message.from_user.id == ADMIN_ID:
-        bot.send_message(message.chat.id, "پنل ادمین", reply_markup=admin_menu())
-
-@bot.message_handler(func=lambda m: m.text == "📊 آمار")
-def stats(message):
-    if message.from_user.id != ADMIN_ID:
-        return
-
-    cursor.execute("SELECT COUNT(*) FROM users")
-    users = cursor.fetchone()[0]
-
-    bot.send_message(message.chat.id, f"👤 کاربران: {users}")
-
-@bot.message_handler(func=lambda m: m.text == "📨 پیام همگانی")
-def bc(message):
-    if message.from_user.id != ADMIN_ID:
-        return
-
-    msg = bot.send_message(message.chat.id, "متن رو بفرست:")
-    bot.register_next_step_handler(msg, send_bc)
-
-def send_bc(message):
-    cursor.execute("SELECT user_id FROM users")
-    users = cursor.fetchall()
-
-    for u in users:
-        try:
-            bot.send_message(u[0], message.text)
-        except:
-            pass
-
-    bot.send_message(message.chat.id, "ارسال شد")
-
-# ---------- BACK ----------
-@bot.message_handler(func=lambda m: m.text == "🔙 بازگشت")
-def back_handler(message):
-    bot.send_message(message.chat.id, "برگشتی", reply_markup=main_menu())
-
-print("Bot Running...")
-bot.infinity_polling()
+# ================= RUN =================
+print("Bot is running...")
+bot.infinity_polling(timeout=10, long_polling_timeout=5)
