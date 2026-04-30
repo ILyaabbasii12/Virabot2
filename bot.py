@@ -4,7 +4,7 @@ import sqlite3
 import os
 
 # ---------- TOKEN FIX ----------
-TOKEN = os.getenv("TOKEN") or "PUT_YOUR_TOKEN_HERE"
+TOKEN = os.getenv("TOKEN")
 
 if not TOKEN:
     raise Exception("TOKEN is missing!")
